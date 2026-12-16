@@ -1,53 +1,23 @@
-"""Claude-powered features: resume parsing, job review, tailoring, answers, resume builder.
+"""AI features: resume parsing, job review, tailoring, answers, resume builder.
 
-Every feature here has a rule-based fallback elsewhere, so the app still works
-without credentials. Set ANTHROPIC_API_KEY (or sign in with `ant auth login`
-and set H2J_AI=1) to turn these on.
+Runs on Gemini, Groq and/or Claude through providers.py (each task picks the best
+available provider and falls back to the next). Every feature has a rule-based
+fallback elsewhere, so the app still works with no key at all.
 """
 import json
-import os
 
-import anthropic
 from pydantic import BaseModel
 
-MODEL = os.environ.get("H2J_MODEL", "claude-opus-5-5")
-_client: anthropic.Anthropic | None = None
-
-
-class AIUnavailable(Exception):
-    pass
+from .providers import AIUnavailable, ask, configured, models  # noqa: F401
 
 
 def available() -> bool:
-    return bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")
-                or os.environ.get("H2J_AI") == "1")
+    return bool(configured())
 
 
-def client() -> anthropic.Anthropic:
-    global _client
-    if not available():
-        raise AIUnavailable("No Claude credentials configured (set ANTHROPIC_API_KEY).")
-    if _client is None:
-        _client = anthropic.Anthropic()
-    return _client
-
-
-def _ask(system: str, prompt: str, schema: type[BaseModel], effort: str = "low", max_tokens: int = 16000):
-    resp = client().beta.messages.parse(
-        model=MODEL,
-        max_tokens=max_tokens,
-        betas=["server-side-fallback-2026-07-01"],
-        fallbacks="default",
-        output_config={"effort": effort},
-        system=system,
-        messages=[{"role": "user", "content": prompt}],
-        output_format=schema,
-    )
-    if resp.stop_reason == "refusal":
-        raise AIUnavailable("The model declined this request.")
-    if resp.stop_reason == "max_tokens" or resp.parsed_output is None:
-        raise AIUnavailable("The model response was incomplete; try again.")
-    return resp.parsed_output
+def _ask(task: str, system: str, prompt: str, schema: type[BaseModel], effort: str = "low") -> tuple[dict, str]:
+    out, provider = ask(task, system, prompt, schema, effort=effort)
+    return out.model_dump(), provider
 
 
 # ---------- schemas ----------
@@ -126,22 +96,22 @@ NO_FABRICATION = (
 
 
 def parse_resume(text: str) -> dict:
-    out = _ask(
+    out, p = _ask("parse",
         "You extract structured data from resumes of Indian job seekers. Copy facts exactly; use empty "
         "strings or empty lists for anything missing. total_years_experience counts full-time and internship "
         "work only (internships at half weight).",
         f"<resume>\n{text}\n</resume>", ParsedResume)
-    return out.model_dump()
+    return {**out, "ai_provider": p}
 
 
 def review_job(profile: dict, job: dict, rule_breakdown: dict) -> dict:
-    out = _ask(
+    out, p = _ask("review",
         "You are a senior Indian tech recruiter. Judge how well this candidate fits this job, honestly. "
         "fit_score is 0-10. Consider skills, seniority, domain, location, CTC and company type "
         "(startup / mid-size / large enterprise or MNC). Keep each list to at most 4 short items.",
         json.dumps({"candidate": _brief(profile), "job": _job_brief(job), "rule_based_scores": rule_breakdown}),
         JobReview, effort="medium")
-    return out.model_dump()
+    return {**out, "ai_provider": p}
 
 
 SIZE_STRATEGY = {
@@ -154,7 +124,7 @@ SIZE_STRATEGY = {
 
 def tailor_resume(profile: dict, job: dict, missing_keywords: list[str]) -> dict:
     size = job.get("company_size", "mid")
-    out = _ask(
+    out, p = _ask("tailor",
         "You tailor resumes for Applicant Tracking Systems used by Indian employers. " + NO_FABRICATION +
         " Use the job's exact wording for skills the candidate really has. Bullets start with a strong verb, "
         "show impact, at most 25 words. Cover letter under 180 words. why_this_company under 80 words. "
@@ -166,11 +136,11 @@ def tailor_resume(profile: dict, job: dict, missing_keywords: list[str]) -> dict
             "keywords_missing_from_resume": missing_keywords,
         }),
         TailoredResume, effort="medium")
-    return out.model_dump()
+    return {**out, "ai_provider": p}
 
 
 def draft_answer(profile: dict, question: str, saved_answers: list[dict], job: dict | None) -> dict:
-    out = _ask(
+    out, p = _ask("answer",
         "You fill job application questions for this candidate, in first person, briefly. Use saved answers and "
         "the profile. If the answer needs a fact you do not have (e.g. a personal preference), give your best "
         "draft and set needs_user_input=true. " + NO_FABRICATION,
@@ -178,15 +148,15 @@ def draft_answer(profile: dict, question: str, saved_answers: list[dict], job: d
                     "saved_answers": [{"q": a["question"], "a": a["answer"]} for a in saved_answers if a["answer"]],
                     "job": _job_brief(job) if job else None}),
         Answer)
-    return out.model_dump()
+    return {**out, "ai_provider": p}
 
 
 def build_resume(intake: dict) -> dict:
-    out = _ask(
+    out, p = _ask("build",
         "You write a first resume for an Indian student or job seeker from their answers. Write an ATS-friendly "
         "one-page resume. Turn plain descriptions into strong, specific bullets. " + NO_FABRICATION,
         json.dumps(intake), ParsedResume, effort="medium")
-    return out.model_dump()
+    return {**out, "ai_provider": p}
 
 
 def _brief(p: dict, full: bool = False) -> dict:

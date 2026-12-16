@@ -132,7 +132,7 @@ const json = (method: string, body: unknown): RequestInit => ({
 });
 
 export const api = {
-  health: () => req<{ ok: boolean; ai: boolean; model: string | null }>("/api/health"),
+  health: () => req<{ ok: boolean; ai: boolean; providers: string[]; routes: Record<string, string[]> }>("/api/health"),
   meta: () => req<Meta>("/api/meta"),
   profile: () => req<Profile>("/api/profile"),
   updateProfile: (patch: Partial<Profile>) => req<Profile>("/api/profile", json("PUT", patch)),

@@ -6,8 +6,9 @@ _env = os.path.join(os.path.dirname(__file__), "..", ".env")
 if os.path.exists(_env):
     for _line in open(_env, encoding="utf-8"):
         _k, _, _v = _line.strip().partition("=")
-        if _k and not _k.startswith("#") and _v:
-            os.environ.setdefault(_k.strip(), _v.strip().strip('"').strip("'"))
+        _v = _v.split(" #")[0].strip().strip('"').strip("'")  # drop inline comments
+        if _k and not _k.startswith("#") and _v and not _v.startswith("#"):
+            os.environ.setdefault(_k.strip(), _v)
 
 from fastapi import Body, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -43,7 +44,9 @@ def _ai_error(e: Exception):
 # ---------------- meta / profile ----------------
 @app.get("/api/health")
 def health():
-    return {"ok": True, "ai": llm.available(), "model": llm.MODEL if llm.available() else None}
+    from .providers import DEFAULT_ROUTES, route
+    return {"ok": True, "ai": llm.available(), "providers": llm.configured(), "models": llm.models(),
+            "routes": {t: route(t) for t in DEFAULT_ROUTES}}
 
 
 @app.get("/api/meta")
@@ -102,7 +105,7 @@ async def upload_resume(file: UploadFile = File(...)):
                 "skills": list(dict.fromkeys(ai["skills"] + parsed["skills"])),
                 "experience": ai["experience"], "education": ai["education"], "projects": ai["projects"],
                 "certifications": ai["certifications"], "total_years": ai["total_years_experience"],
-                "parsed_by": "ai",
+                "parsed_by": f"ai ({ai['ai_provider']})",
             })
             for k in ("linkedin", "github", "portfolio"):
                 parsed["links"][k] = ai[k] or parsed["links"][k]
@@ -360,7 +363,7 @@ def build_resume(intake: dict = Body(...)):
     if llm.available():
         try:
             r = llm.build_resume(intake)
-            r["parsed_by"] = "ai"
+            r["parsed_by"] = f"ai ({r['ai_provider']})"
         except Exception as e:
             _ai_error(e)
     else:

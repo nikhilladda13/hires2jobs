@@ -15,8 +15,9 @@ const LINKS = [
 export function Nav() {
   const path = usePathname();
   const [ai, setAi] = useState<boolean | null>(null);
+  const [providers, setProviders] = useState<string[]>([]);
   useEffect(() => {
-    api.health().then((h) => setAi(h.ai)).catch(() => setAi(null));
+    api.health().then((h) => { setAi(h.ai); setProviders(h.providers); }).catch(() => setAi(null));
   }, []);
   return (
     <aside className="flex w-full flex-col gap-1 border-b border-slate-200 bg-white p-4 md:min-h-screen md:w-60 md:border-r md:border-b-0">
@@ -43,7 +44,8 @@ export function Nav() {
         <span className={ai ? "font-semibold text-emerald-600" : "font-semibold text-amber-600"}>
           {ai == null ? "API offline" : ai ? "on" : "off"}
         </span>
-        {ai === false && <p className="mt-1">Set ANTHROPIC_API_KEY on the backend to turn on tailoring, reviews and AI parsing.</p>}
+        {ai && <p className="mt-1 capitalize">Using: {providers.join(" + ")}</p>}
+        {ai === false && <p className="mt-1">Add GEMINI_API_KEY and/or GROQ_API_KEY to backend/.env to turn on tailoring, reviews and AI parsing.</p>}
       </div>
     </aside>
   );

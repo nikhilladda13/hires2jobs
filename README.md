@@ -6,14 +6,14 @@ A job-hunting dashboard for India. It finds jobs that fit your resume, your chos
 
 | Feature | Status |
 |---|---|
-| Resume upload (PDF / DOCX) and parsing: skills, experience, links | ✅ rule-based; AI parsing when a Claude key is set |
+| Resume upload (PDF / DOCX) and parsing: skills, experience, links | ✅ rule-based; AI parsing when an AI key is set |
 | Matching by **resume**, **domain**, or **both** | ✅ |
 | Score out of 10 with 7 parts: skills, experience, domain, ATS keywords, location & CTC, company type, freshness | ✅ |
 | India specifics: CTC in LPA, notice period, Indian cities, 10th/12th/CGPA, bond and shift questions | ✅ |
 | Startup / mid-size / large-company filters and a playbook for each | ✅ |
 | ATS keyword check per job | ✅ |
-| Resume tailoring, cover letter, "why this company", LinkedIn note | ✅ needs Claude key |
-| AI recruiter review of a job | ✅ needs Claude key |
+| Resume tailoring, cover letter, "why this company", LinkedIn note | ✅ needs an AI key (Gemini / Groq / Claude) |
+| AI recruiter review of a job | ✅ needs an AI key |
 | GitHub and portfolio analysis (skills you can prove) | ✅ |
 | Resume builder for people without a resume, DOCX export | ✅ (AI rewrites bullets when key is set) |
 | Answer bank (39 common Indian application questions, pre-filled from your profile) | ✅ |
@@ -45,15 +45,25 @@ npm run dev
 
 Open http://localhost:3000. The frontend forwards `/api/*` to the backend (`H2J_API` changes the backend URL).
 
-### Turn on AI features
+### Turn on AI features (Gemini + Groq, optional Claude)
 
-AI parsing, tailoring, reviews and the AI resume builder use Claude. Set a key before starting the backend:
+Copy `backend/.env.example` to `backend/.env` and add one or more keys:
 
-```bash
-export ANTHROPIC_API_KEY=sk-ant-...
+```
+GEMINI_API_KEY=...   # free: aistudio.google.com
+GROQ_API_KEY=...     # free: console.groq.com
 ```
 
-Without it everything else still works; the AI buttons explain what is missing.
+With both keys, each task uses the provider that suits it and falls back to the other if one fails or hits its rate limit:
+
+| Task | First choice | Why |
+|---|---|---|
+| Resume parsing, tailoring, resume builder | Gemini | Long documents, careful writing |
+| Job review, application answers (autofill) | Groq | Short and very fast |
+
+`ANTHROPIC_API_KEY` adds Claude as a further option. Change the order with `AI_PROVIDER=groq` (first for everything) or `AI_ROUTE_TAILOR=groq,gemini` (one task), and the models with `GEMINI_MODEL` / `GROQ_MODEL`. The sidebar shows which providers are active.
+
+Without any key everything else still works; the AI buttons explain what is missing. When hosting, put the keys in the host's environment settings instead of a file.
 
 ### Live job sources
 
@@ -87,7 +97,8 @@ backend/
   app/scoring.py         score out of 10 + ATS report
   app/skills.py          skill taxonomy, domains, Indian cities
   app/resume_parser.py   PDF/DOCX text + rule-based parsing
-  app/llm.py             Claude features (parse, review, tailor, answers, builder)
+  app/llm.py             AI features (parse, review, tailor, answers, builder)
+  app/providers.py       Gemini / Groq / Claude routing with fallback
   app/job_sources.py     Greenhouse, Lever, Ashby, Adzuna, sample jobs
   app/github_profile.py  GitHub + portfolio analysis
   app/answers.py         answer bank questions and form-label matching

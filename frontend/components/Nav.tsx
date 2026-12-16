@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 const LINKS = [
   ["/", "Job matches"],
   ["/tracker", "Tracker"],
+  ["/gaps", "Skill gaps"],
   ["/profile", "Profile & resume"],
   ["/answers", "Answer bank"],
   ["/builder", "Resume builder"],

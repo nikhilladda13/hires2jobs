@@ -17,6 +17,9 @@ CREATE TABLE IF NOT EXISTS applications (
 CREATE TABLE IF NOT EXISTS answers (
     key TEXT PRIMARY KEY, question TEXT NOT NULL, answer TEXT DEFAULT '', category TEXT DEFAULT 'custom',
     approved INTEGER DEFAULT 1);
+CREATE TABLE IF NOT EXISTS job_ai (
+    job_id TEXT NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (job_id, kind));
 CREATE TABLE IF NOT EXISTS tailored (
     job_id TEXT PRIMARY KEY, data TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
 """
@@ -109,4 +112,16 @@ def save_tailored(job_id: str, data: dict):
 def get_tailored(job_id: str) -> dict | None:
     with conn() as c:
         r = c.execute("SELECT data FROM tailored WHERE job_id = ?", (job_id,)).fetchone()
+    return json.loads(r["data"]) if r else None
+
+
+def save_job_ai(job_id: str, kind: str, data: dict):
+    with conn() as c:
+        c.execute("INSERT INTO job_ai (job_id, kind, data) VALUES (?, ?, ?) ON CONFLICT(job_id, kind) "
+                  "DO UPDATE SET data = excluded.data, created_at = CURRENT_TIMESTAMP", (job_id, kind, json.dumps(data)))
+
+
+def get_job_ai(job_id: str, kind: str) -> dict | None:
+    with conn() as c:
+        r = c.execute("SELECT data FROM job_ai WHERE job_id = ? AND kind = ?", (job_id, kind)).fetchone()
     return json.loads(r["data"]) if r else None

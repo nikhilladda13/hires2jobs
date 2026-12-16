@@ -14,6 +14,11 @@ A job-hunting dashboard for India. It finds jobs that fit your resume, your chos
 | ATS keyword check per job | ✅ |
 | Resume tailoring, cover letter, "why this company", LinkedIn note | ✅ needs an AI key (Gemini / Groq / Claude) |
 | AI recruiter review of a job | ✅ needs an AI key |
+| "What this job really wants": must-haves, hidden preferences, risks for you, the company's wording | ✅ needs an AI key |
+| Experience discovery: asks about missing skills, one follow-up on vague answers, turns real answers into bullets you approve | ✅ (AI-written questions with a key; standard questions without) |
+| Skill gaps across all saved jobs, ranked by leverage (high = in 3+ jobs) | ✅ |
+| Per-bullet match score (direct / transferable / adjacent / weak), rewording shown before/after with why it is still true | ✅ needs an AI key |
+| Gap plan, interview prep and a downloadable tailoring report | ✅ needs an AI key |
 | GitHub and portfolio analysis (skills you can prove) | ✅ |
 | Resume builder for people without a resume, DOCX export | ✅ (AI rewrites bullets when key is set) |
 | Answer bank (39 common Indian application questions, pre-filled from your profile) | ✅ |
@@ -102,6 +107,7 @@ backend/
   app/job_sources.py     Greenhouse, Lever, Ashby, Adzuna, sample jobs
   app/github_profile.py  GitHub + portfolio analysis
   app/answers.py         answer bank questions and form-label matching
+  app/discovery.py       skill gaps across jobs + experience discovery
   app/resume_docx.py     ATS-friendly DOCX export
   app/db.py              SQLite storage
   data/                  companies.json, sample_jobs.json

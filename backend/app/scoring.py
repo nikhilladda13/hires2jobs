@@ -18,6 +18,8 @@ def user_skills(profile: dict) -> set[str]:
     s = set(profile.get("skills") or [])
     s |= set((profile.get("github") or {}).get("skills") or [])
     s |= set((profile.get("portfolio") or {}).get("skills") or [])
+    for d in profile.get("discoveries") or []:  # experience the candidate confirmed in discovery
+        s |= set(d.get("skills") or [])
     return s
 
 

@@ -15,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 
 from . import answers as answer_bank
-from . import db, job_sources, llm, resume_docx, resume_parser, scoring
+from . import db, discovery, job_sources, llm, resume_docx, resume_parser, scoring
 from .github_profile import fetch_github, fetch_portfolio
 from .skills import DOMAINS, INDIA_CITIES, extract_skills, guess_domains
 
@@ -205,7 +205,20 @@ def job_detail(job_id: str):
     j = _job_or_404(job_id)
     p = db.get_profile()
     return {**j, "score": scoring.score_job(p, j), "ats": scoring.ats_report(p, j) if p.get("resume_text") else None,
-            "application": db.applications().get(job_id), "tailored": db.get_tailored(job_id)}
+            "application": db.applications().get(job_id), "tailored": db.get_tailored(job_id),
+            "success_profile": db.get_job_ai(job_id, "success_profile"),
+            "gaps": discovery.job_gaps(p, j)}
+
+
+@app.post("/api/jobs/{job_id}/success-profile")
+def make_success_profile(job_id: str):
+    j = _job_or_404(job_id)
+    try:
+        sp = llm.success_profile(db.get_profile(), j)
+    except Exception as e:
+        _ai_error(e)
+    db.save_job_ai(job_id, "success_profile", sp)
+    return sp
 
 
 @app.post("/api/jobs/{job_id}/review")
@@ -225,8 +238,15 @@ def tailor(job_id: str):
     if not p.get("resume_text") and not p.get("experience"):
         raise HTTPException(400, "Upload or build a resume first")
     ats = scoring.ats_report(p, j)
+    sp = db.get_job_ai(job_id, "success_profile")
+    if not sp:
+        try:  # the success profile makes tailoring sharper, but tailoring still works without it
+            sp = llm.success_profile(p, j)
+            db.save_job_ai(job_id, "success_profile", sp)
+        except Exception:
+            sp = None
     try:
-        t = llm.tailor_resume(p, j, ats["missing"])
+        t = llm.tailor_resume(p, j, ats["missing"], sp)
     except Exception as e:
         _ai_error(e)
     # re-check ATS coverage on the tailored text
@@ -386,3 +406,131 @@ def build_resume(intake: dict = Body(...)):
     db.save_profile(p)
     _fill_answers(p, overwrite=True)
     return get_profile()
+
+
+# ---------------- gaps & experience discovery ----------------
+def _target_jobs(job_ids: list[str] | None) -> list[dict]:
+    if job_ids:
+        return [j for j in (db.get_job(i) for i in job_ids) if j]
+    apps = db.applications()
+    saved = [db.get_job(i) for i, a in apps.items() if a["status"] in ("saved", "applied", "interview")]
+    saved = [j for j in saved if j]
+    if saved:
+        return saved
+    p = db.get_profile()  # nothing saved yet: use the top 8 matches
+    ranked = sorted(db.all_jobs(), key=lambda j: -scoring.score_job(p, j)["score"])
+    return ranked[:8]
+
+
+@app.get("/api/gaps")
+def gaps(job_ids: str | None = None):
+    """Skill gaps across saved jobs (or the top matches), de-duplicated and ranked by leverage."""
+    jobs = _target_jobs(job_ids.split(",") if job_ids else None)
+    p = db.get_profile()
+    return {"jobs": [{"id": j["id"], "title": j["title"], "company": j["company"]} for j in jobs],
+            "gaps": discovery.aggregate_gaps(p, jobs), "discoveries": p.get("discoveries") or []}
+
+
+@app.post("/api/discover/questions")
+def discover_questions(body: dict = Body(...)):
+    p = db.get_profile()
+    jobs = _target_jobs(body.get("job_ids"))
+    agg = [g for g in discovery.aggregate_gaps(p, jobs) if not g["covered"] and not g["said_no"]]
+    if body.get("gaps"):
+        agg = [g for g in agg if g["gap"] in body["gaps"]]
+    agg = agg[: int(body.get("limit", 5))]
+    if not agg:
+        return {"questions": [], "source": None, "note": "No open gaps for these jobs."}
+    gaps_in = [{"gap": g["gap"], "count": g["count"], "leverage": g["leverage"],
+                "jobs": [f"{x['title']} at {x['company']}" for x in g["jobs"]]} for g in agg]
+    if llm.available():
+        try:
+            r = llm.discovery_questions(p, gaps_in)
+            return {"questions": r["questions"], "source": r["ai_provider"]}
+        except Exception:
+            pass  # fall back to template questions
+    return {"questions": discovery.template_questions(gaps_in), "source": "template"}
+
+
+@app.post("/api/discover/answers")
+def discover_answers(body: dict = Body(...)):
+    qa = [x for x in body.get("answers", []) if x.get("gap")]
+    p = db.get_profile()
+    if llm.available():
+        try:
+            r = llm.evaluate_answers(p, qa)
+            return {"items": r["items"], "source": r["ai_provider"]}
+        except Exception:
+            pass
+    return {"items": discovery.rule_evaluate(qa), "source": "rules"}
+
+
+@app.post("/api/discoveries")
+def save_discoveries(body: dict = Body(...)):
+    """Save experiences the user approved, and remember gaps they said no to."""
+    p = db.get_profile()
+    found = p.setdefault("discoveries", [])
+    for it in body.get("approve", []):
+        if it.get("experience") and it["experience"].get("bullet"):
+            found.append(discovery.new_discovery(it["experience"], it["gap"], body.get("job_ids") or []))
+    skipped = p.setdefault("discovery_skipped", [])
+    for g in body.get("no_experience", []):
+        if g not in {x["gap"] for x in skipped}:
+            skipped.append({"gap": g})
+    db.save_profile(p)
+    return {"discoveries": found}
+
+
+@app.delete("/api/discoveries/{disc_id}")
+def delete_discovery(disc_id: str):
+    p = db.get_profile()
+    p["discoveries"] = [d for d in p.get("discoveries") or [] if d["id"] != disc_id]
+    db.save_profile(p)
+    return {"ok": True}
+
+
+@app.delete("/api/discoveries/skipped/{gap}")
+def unskip_gap(gap: str):
+    p = db.get_profile()
+    p["discovery_skipped"] = [d for d in p.get("discovery_skipped") or [] if d["gap"] != gap]
+    db.save_profile(p)
+    return {"ok": True}
+
+
+@app.get("/api/jobs/{job_id}/report.md")
+def tailoring_report(job_id: str):
+    j = _job_or_404(job_id)
+    t = db.get_tailored(job_id)
+    if not t:
+        raise HTTPException(404, "Tailor the resume for this job first")
+    sp = db.get_job_ai(job_id, "success_profile") or {}
+    bm = t.get("bullet_map") or []
+    bands = {k: sum(1 for b in bm if b.get("match_type") == k) for k in ("direct", "transferable", "adjacent", "weak")}
+    L = [f"# Tailoring report: {j['title']} at {j['company']}", "",
+         f"- ATS keyword coverage: {t.get('ats_before')}% -> {t.get('ats_after')}%",
+         f"- Must-haves covered: {t.get('jd_coverage_percent', '?')}%",
+         f"- Bullets: {bands['direct']} direct, {bands['transferable']} transferable, {bands['adjacent']} adjacent, "
+         f"{bands['weak']} weak", f"- Written by: {t.get('ai_provider', '?')}", ""]
+    if sp:
+        L += ["## Success profile", f"Role type: {sp.get('role_archetype', '')} ({sp.get('company_stage', '')})", ""]
+        for title, key in (("Must have", "must_have"), ("Nice to have", "nice_to_have"),
+                           ("Hidden preferences", "implicit_preferences"), ("Risks for you", "red_flags"),
+                           ("How to handle the risks", "risk_mitigations")):
+            if sp.get(key):
+                L += [f"**{title}**", *[f"- {x}" for x in sp[key]], ""]
+    changed = [b for b in bm if b.get("change_made")]
+    if changed:
+        L += ["## Rewording applied", ""]
+        for b in changed:
+            L += [f"- **{b['change_made']}** ({b['match_type']}, {b['confidence']}%)",
+                  f"  - Before: {b.get('original_bullet') or '(from your discovery answers)'}",
+                  f"  - After: {b['final_bullet']}", f"  - Still true because: {b['why_truthful']}"]
+        L.append("")
+    if t.get("gap_plan"):
+        L += ["## Gaps and what to do", *[f"- **{g['requirement']}**: {g['recommendation']}. {g['note']}"
+                                          for g in t["gap_plan"]], ""]
+    if t.get("interview_prep"):
+        L += ["## Prepare for the interview", *[f"- {x}" for x in t["interview_prep"]], ""]
+    name = f"report_{j['company'].replace(' ', '_')}.md"
+    return Response("\n".join(L), media_type="text/markdown",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})

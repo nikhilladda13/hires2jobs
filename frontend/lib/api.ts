@@ -41,7 +41,51 @@ export type Ats = {
 export type Experience = { title: string; company: string; start: string; end: string; bullets: string[] };
 export type Project = { name: string; description: string; tech: string[]; link: string };
 export type Education = { degree: string; institution: string; year: string; score: string };
+export type BulletMatch = {
+  section: string;
+  final_bullet: string;
+  original_bullet: string;
+  requirement: string;
+  match_type: "direct" | "transferable" | "adjacent" | "weak";
+  confidence: number;
+  change_made: string;
+  why_truthful: string;
+};
+export type SuccessProfile = {
+  role_archetype: string;
+  company_stage: string;
+  must_have: string[];
+  nice_to_have: string[];
+  implicit_preferences: string[];
+  red_flags: string[];
+  narrative_themes: string[];
+  terminology_map: { yours: string; theirs: string }[];
+  risk_mitigations: string[];
+  ai_provider?: string;
+};
+export type Gap = {
+  gap: string;
+  count: number;
+  leverage: "high" | "medium" | "low";
+  covered: boolean;
+  said_no: boolean;
+  jobs: { id: string; title: string; company: string }[];
+};
+export type DiscoveryQuestion = { gap: string; question: string; why_it_matters: string; examples: string[] };
+export type Captured = { title: string; context: string; bullet: string; skills: string[]; confidence: number };
+export type DiscoveryItem = {
+  gap: string;
+  status: "captured" | "follow_up" | "no_experience";
+  follow_up_question: string;
+  experience: Captured | null;
+};
+export type Discovery = Captured & { id: string; gap: string; job_ids: string[]; added_at: number };
 export type Tailored = {
+  bullet_map?: BulletMatch[];
+  jd_coverage_percent?: number;
+  gap_plan?: { requirement: string; recommendation: string; note: string }[];
+  interview_prep?: string[];
+  ai_provider?: string;
   headline: string;
   summary: string;
   skills: string[];
@@ -61,6 +105,8 @@ export type JobDetail = Omit<JobSummary, "score" | "application"> & {
   ats: Ats | null;
   application: Application | null;
   tailored: Tailored | null;
+  success_profile: SuccessProfile | null;
+  gaps: string[];
 };
 export type Prefs = {
   domains?: string[];
@@ -159,6 +205,22 @@ export const api = {
   saveAnswer: (a: Partial<Answer> & { key: string }) => req(`/api/answers/${encodeURIComponent(a.key)}`, json("PUT", a)),
   deleteAnswer: (key: string) => req(`/api/answers/${encodeURIComponent(key)}`, { method: "DELETE" }),
   build: (intake: unknown) => req<Profile>("/api/builder", json("POST", intake)),
+  successProfile: (id: string) => req<SuccessProfile>(`/api/jobs/${id}/success-profile`, { method: "POST" }),
+  gaps: (jobIds?: string[]) =>
+    req<{ jobs: { id: string; title: string; company: string }[]; gaps: Gap[]; discoveries: Discovery[] }>(
+      "/api/gaps" + (jobIds?.length ? `?job_ids=${jobIds.join(",")}` : ""),
+    ),
+  discoverQuestions: (jobIds?: string[], limit = 5) =>
+    req<{ questions: DiscoveryQuestion[]; source: string | null; note?: string }>(
+      "/api/discover/questions",
+      json("POST", { job_ids: jobIds, limit }),
+    ),
+  discoverAnswers: (answers: { gap: string; question: string; answer: string; is_follow_up?: boolean }[]) =>
+    req<{ items: DiscoveryItem[]; source: string }>("/api/discover/answers", json("POST", { answers })),
+  saveDiscoveries: (approve: { gap: string; experience: Captured }[], noExperience: string[], jobIds?: string[]) =>
+    req<{ discoveries: Discovery[] }>("/api/discoveries", json("POST", { approve, no_experience: noExperience, job_ids: jobIds })),
+  deleteDiscovery: (id: string) => req(`/api/discoveries/${id}`, { method: "DELETE" }),
+  unskipGap: (gap: string) => req(`/api/discoveries/skipped/${encodeURIComponent(gap)}`, { method: "DELETE" }),
 };
 
 export const SIZE_LABEL: Record<string, string> = { small: "Startup", mid: "Mid-size", large: "Large / MNC" };

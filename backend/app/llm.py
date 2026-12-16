@@ -69,17 +69,85 @@ class JobReview(BaseModel):
     how_to_stand_out: list[str]
 
 
+class BulletMatch(BaseModel):
+    section: str            # e.g. "Experience: SDE, Acme" or "Projects: Crop predictor"
+    final_bullet: str
+    original_bullet: str    # the candidate's own wording it came from ("" if from a confirmed discovery)
+    requirement: str        # which job requirement this bullet serves
+    match_type: str         # direct | transferable | adjacent | weak
+    confidence: int         # 0-100, see rubric
+    change_made: str        # "" if unchanged; else keyword alignment / emphasis shift / abstraction / scale emphasis
+    why_truthful: str       # why the reworded bullet is still accurate
+
+
+class GapPlan(BaseModel):
+    requirement: str
+    recommendation: str     # cover letter / learn it / omit / ask in discovery
+    note: str
+
+
 class TailoredResume(BaseModel):
     headline: str
     summary: str
     skills: list[str]
     experience: list[Experience]
     projects: list[Project]
+    bullet_map: list[BulletMatch]
+    jd_coverage_percent: int
     keywords_added: list[str]
     gaps_to_learn: list[str]
+    gap_plan: list[GapPlan]
+    interview_prep: list[str]
     cover_letter: str
     why_this_company: str
     outreach_message: str
+
+
+class TermMap(BaseModel):
+    yours: str
+    theirs: str
+
+
+class SuccessProfile(BaseModel):
+    role_archetype: str             # e.g. hands-on IC backend, full-stack generalist, analyst, people lead
+    company_stage: str              # startup / growth / large enterprise, from the JD only
+    must_have: list[str]
+    nice_to_have: list[str]
+    implicit_preferences: list[str]  # cultural or hidden signals in the wording
+    red_flags: list[str]            # risks for THIS candidate (over/under-qualified, location, bond, shifts...)
+    narrative_themes: list[str]     # what story the resume should tell
+    terminology_map: list[TermMap]  # candidate's words -> the company's words
+    risk_mitigations: list[str]
+
+
+class DiscoveryQuestion(BaseModel):
+    gap: str
+    question: str
+    why_it_matters: str
+    examples: list[str]  # kinds of experience that count (college project, internship, course...)
+
+
+class DiscoveryQuestions(BaseModel):
+    questions: list[DiscoveryQuestion]
+
+
+class CapturedExperience(BaseModel):
+    title: str
+    context: str        # where / when: internship at X 2025, final-year project, personal project...
+    bullet: str
+    skills: list[str]
+    confidence: int     # 0-100: how well it fills the gap
+
+
+class DiscoveryItem(BaseModel):
+    gap: str
+    status: str               # captured | follow_up | no_experience
+    follow_up_question: str   # set when status == follow_up, else ""
+    experience: CapturedExperience  # filled when captured; empty strings / 0 otherwise
+
+
+class DiscoveryResult(BaseModel):
+    items: list[DiscoveryItem]
 
 
 class Answer(BaseModel):
@@ -122,20 +190,74 @@ SIZE_STRATEGY = {
 }
 
 
-def tailor_resume(profile: dict, job: dict, missing_keywords: list[str]) -> dict:
+MATCHING_RUBRIC = """Score every final bullet against the job requirement it serves:
+  overall = direct*0.4 + transferable*0.3 + adjacent*0.2 + impact*0.1
+  direct: same skill/tech/domain/outcome as asked; transferable: same capability in another context;
+  adjacent: related tool or secondary responsibility; impact: achievement type the role values.
+Bands: 90-100 direct, 75-89 transferable, 60-74 adjacent (reframe allowed), 45-59 weak, below 45 = gap (do not force it).
+Allowed rewording (keep facts identical): keyword alignment (use the company's term for the same thing), emphasis shift
+(same facts, lead with what this role values), abstraction level (more or less technical detail), scale emphasis
+(highlight the relevant scale). For every changed bullet say what changed and why it is still true.
+For each must-have with no bullet above 60: add a gap_plan entry (cover letter, learn it, omit, or ask in discovery)."""
+
+
+def tailor_resume(profile: dict, job: dict, missing_keywords: list[str], success_profile: dict | None = None) -> dict:
     size = job.get("company_size", "mid")
     out, p = _ask("tailor",
         "You tailor resumes for Applicant Tracking Systems used by Indian employers. " + NO_FABRICATION +
+        " confirmed_experiences were confirmed by the candidate in an interview and may be used like resume content."
         " Use the job's exact wording for skills the candidate really has. Bullets start with a strong verb, "
-        "show impact, at most 25 words. Cover letter under 180 words. why_this_company under 80 words. "
-        "outreach_message is a short LinkedIn note (under 300 characters) to a recruiter or founder.",
+        "show impact, at most 25 words. One-page resume: at most 4 bullets per role and 3 projects. "
+        "Cover letter under 180 words. why_this_company under 80 words. outreach_message is a short LinkedIn "
+        "note (under 300 characters) to a recruiter or founder. interview_prep: 4-6 stories or topics to prepare. "
+        "jd_coverage_percent: share of must-haves covered by a bullet scoring 60+.\n\n" + MATCHING_RUBRIC,
         json.dumps({
             "strategy": SIZE_STRATEGY.get(size, SIZE_STRATEGY["mid"]),
+            "success_profile": success_profile,
             "candidate": _brief(profile, full=True),
+            "confirmed_experiences": profile.get("discoveries") or [],
             "job": _job_brief(job, full=True),
             "keywords_missing_from_resume": missing_keywords,
         }),
         TailoredResume, effort="medium")
+    return {**out, "ai_provider": p}
+
+
+def success_profile(profile: dict, job: dict) -> dict:
+    out, p = _ask("review",
+        "You analyse job descriptions for Indian job seekers. Build a success profile from the job description only "
+        "(no outside research). must_have = explicit requirements; nice_to_have = 'plus', 'preferred', 'bonus'. "
+        "implicit_preferences = signals in the wording (pace, ownership, process, language, culture). red_flags = "
+        "risks for this candidate specifically (over/under-qualified, location, bond, shifts, CTC). "
+        "terminology_map maps the candidate's words to the job's words for the same thing (max 6). "
+        "Each list at most 6 short items.",
+        json.dumps({"candidate": _brief(profile), "job": _job_brief(job, full=True)}),
+        SuccessProfile)
+    return {**out, "ai_provider": p}
+
+
+def discovery_questions(profile: dict, gaps: list[dict]) -> dict:
+    out, p = _ask("answer",
+        "You help Indian students and early-career job seekers find experience they forgot to put on their resume. "
+        "For each gap write ONE friendly, open question in simple English (max 30 words) that asks whether they have "
+        "done it OR something related: at work, internship, college project, hackathon, course, freelance or personal "
+        "project. If a gap appears in several jobs, say so in why_it_matters. examples: 2-3 short kinds of experience "
+        "that would count. Do not ask about skills already on the resume.",
+        json.dumps({"candidate": _brief(profile), "gaps": gaps}),
+        DiscoveryQuestions)
+    return {**out, "ai_provider": p}
+
+
+def evaluate_answers(profile: dict, qa: list[dict]) -> dict:
+    out, p = _ask("answer",
+        "You turn a job seeker's interview answers into resume content, honestly. For each answer pick a branch: "
+        "captured = real, specific experience (write ONE resume bullet: strong verb, what, how, result, max 25 words; "
+        "only facts they stated, never add numbers they did not give); follow_up = promising but vague (ask ONE "
+        "specific question to get scale, tech, their role or a result; at most one follow-up per gap, so if this is "
+        "already a follow-up answer, choose captured or no_experience); no_experience = they have not done it. "
+        "confidence 0-100 = how well it fills the gap (90+ direct, 75+ transferable, 60+ adjacent, lower = weak).",
+        json.dumps({"candidate": _brief(profile), "answers": qa}),
+        DiscoveryResult)
     return {**out, "ai_provider": p}
 
 
@@ -161,7 +283,7 @@ def build_resume(intake: dict) -> dict:
 
 def _brief(p: dict, full: bool = False) -> dict:
     keys = ["name", "location", "summary", "skills", "total_years", "experience", "education", "projects",
-            "certifications", "prefs", "github"]
+            "certifications", "prefs", "github", "discoveries"]
     d = {k: p.get(k) for k in keys if p.get(k)}
     if full and not p.get("experience"):
         d["resume_text"] = p.get("resume_text", "")[:12000]

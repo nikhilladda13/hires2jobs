@@ -1,8 +1,9 @@
 "use client";
 import Link from "next/link";
 import { use, useCallback, useEffect, useState } from "react";
+import { Discovery } from "@/components/Discovery";
 import { Breakdown, ScoreBadge } from "@/components/ScoreBadge";
-import { ago, api, exp, lpa, SIZE_LABEL, type JobDetail, type Tailored } from "@/lib/api";
+import { ago, api, exp, lpa, SIZE_LABEL, type JobDetail, type SuccessProfile, type Tailored } from "@/lib/api";
 
 type Review = Awaited<ReturnType<typeof api.review>>;
 const STATUSES = ["saved", "applied", "interview", "offer", "rejected"];
@@ -30,6 +31,7 @@ export default function JobPage({ params }: { params: Promise<{ id: string }> })
   const [job, setJob] = useState<JobDetail | null>(null);
   const [review, setReview] = useState<Review | null>(null);
   const [tailored, setTailored] = useState<Tailored | null>(null);
+  const [sp, setSp] = useState<SuccessProfile | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
@@ -37,6 +39,7 @@ export default function JobPage({ params }: { params: Promise<{ id: string }> })
     const j = await api.job(id);
     setJob(j);
     setTailored(j.tailored);
+    setSp(j.success_profile);
   }, [id]);
   useEffect(() => {
     load().catch((e) => setErr(e.message));
@@ -112,6 +115,33 @@ export default function JobPage({ params }: { params: Promise<{ id: string }> })
           </section>
 
           <section className="card">
+            <h2 className="mb-2 font-semibold">What this job really wants</h2>
+            {!sp ? (
+              <>
+                <p className="mb-2 text-sm text-slate-500">Must-haves, hidden preferences and risks for you, read from the job description.</p>
+                <button className="btn-ghost" disabled={busy === "sp"} onClick={() => run("sp", async () => setSp(await api.successProfile(job.id)))}>
+                  {busy === "sp" ? "Analysing…" : "Analyse this job"}
+                </button>
+              </>
+            ) : (
+              <div className="space-y-2 text-sm">
+                <p className="text-slate-600">{sp.role_archetype} · {sp.company_stage}</p>
+                <List title="Must have" items={sp.must_have} tone="text-slate-700" />
+                <List title="Nice to have" items={sp.nice_to_have} tone="text-slate-500" />
+                <List title="Hidden preferences" items={sp.implicit_preferences} tone="text-indigo-700" />
+                <List title="Risks for you" items={sp.red_flags} tone="text-amber-700" />
+                <List title="How to handle them" items={sp.risk_mitigations} tone="text-emerald-700" />
+                {sp.terminology_map.length > 0 && (
+                  <div>
+                    <p className="text-xs font-semibold uppercase text-slate-500">Use their words</p>
+                    <ul className="text-slate-600">{sp.terminology_map.map((t) => <li key={t.yours}>{t.yours} → <b>{t.theirs}</b></li>)}</ul>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+
+          <section className="card">
             <h2 className="mb-2 font-semibold">Playbook: {SIZE_LABEL[job.company_size]}</h2>
             <ul className="list-disc space-y-1 pl-5 text-sm text-slate-600">
               {SIZE_TIPS[job.company_size].map((t) => <li key={t}>{t}</li>)}
@@ -146,7 +176,11 @@ export default function JobPage({ params }: { params: Promise<{ id: string }> })
             )}
           </section>
 
-          {tailored && <TailoredView t={tailored} />}
+          {job.gaps.length > 0 && job.ats && (
+            <Discovery jobIds={[job.id]} title={`Missing ${job.gaps.slice(0, 4).join(", ")}? Let's check`} onSaved={load} />
+          )}
+
+          {tailored && <TailoredView t={tailored} jobId={job.id} />}
 
           <section className="card">
             <h2 className="mb-2 font-semibold">Job description</h2>
@@ -168,14 +202,25 @@ function List({ title, items, tone }: { title: string; items: string[]; tone: st
   );
 }
 
-function TailoredView({ t }: { t: Tailored }) {
+const BAND: Record<string, string> = {
+  direct: "bg-emerald-50 text-emerald-700",
+  transferable: "bg-indigo-50 text-indigo-700",
+  adjacent: "bg-amber-50 text-amber-700",
+  weak: "bg-rose-50 text-rose-700",
+};
+
+function TailoredView({ t, jobId }: { t: Tailored; jobId: string }) {
   const [copied, setCopied] = useState<string | null>(null);
   const copy = (k: string, v: string) => navigator.clipboard.writeText(v).then(() => { setCopied(k); setTimeout(() => setCopied(null), 1500); });
   return (
     <section className="card space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-semibold">Tailored resume</h2>
-        <span className="text-sm">ATS keywords: <b className="text-slate-500">{t.ats_before}%</b> → <b className="text-emerald-600">{t.ats_after}%</b></span>
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <span>ATS keywords: <b className="text-slate-500">{t.ats_before}%</b> → <b className="text-emerald-600">{t.ats_after}%</b></span>
+          {t.jd_coverage_percent != null && <span>Must-haves covered: <b>{t.jd_coverage_percent}%</b></span>}
+          <a className="text-indigo-600 hover:underline" href={`/api/jobs/${jobId}/report.md`}>Download report</a>
+        </div>
       </div>
       <div>
         <p className="font-medium">{t.headline}</p>
@@ -188,6 +233,39 @@ function TailoredView({ t }: { t: Tailored }) {
           <ul className="list-disc pl-5 text-slate-600">{e.bullets.map((b) => <li key={b}>{b}</li>)}</ul>
         </div>
       ))}
+      {t.bullet_map && t.bullet_map.length > 0 && (
+        <details className="rounded-lg border border-slate-200 p-3" open>
+          <summary className="cursor-pointer text-sm font-semibold">How each bullet matches the job</summary>
+          <div className="mt-3 space-y-3">
+            {t.bullet_map.map((b, i) => (
+              <div key={i} className="text-sm">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={`chip capitalize ${BAND[b.match_type] ?? ""}`}>{b.match_type} · {b.confidence}%</span>
+                  <span className="text-xs text-slate-500">for: {b.requirement}</span>
+                </div>
+                <p className="mt-1">{b.final_bullet}</p>
+                {b.change_made && (
+                  <p className="mt-1 text-xs text-slate-500">
+                    <b>{b.change_made}</b>. Was: “{b.original_bullet || "from your discovery answers"}”. Still true because {b.why_truthful}
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+      {t.gap_plan && t.gap_plan.length > 0 && (
+        <div className="rounded-lg bg-slate-50 p-3 text-sm">
+          <p className="font-semibold">Gaps and what to do</p>
+          <ul className="list-disc pl-5 text-slate-600">{t.gap_plan.map((g) => <li key={g.requirement}><b>{g.requirement}</b>: {g.recommendation}. {g.note}</li>)}</ul>
+        </div>
+      )}
+      {t.interview_prep && t.interview_prep.length > 0 && (
+        <div className="rounded-lg bg-indigo-50 p-3 text-sm">
+          <p className="font-semibold text-indigo-800">Prepare for the interview</p>
+          <ul className="list-disc pl-5 text-indigo-900">{t.interview_prep.map((x) => <li key={x}>{x}</li>)}</ul>
+        </div>
+      )}
       {t.gaps_to_learn.length > 0 && (
         <div className="rounded-lg bg-amber-50 p-3 text-sm">
           <p className="font-semibold text-amber-800">Not added (you don't have these yet) - worth learning:</p>

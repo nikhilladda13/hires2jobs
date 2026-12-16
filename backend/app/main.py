@@ -1,6 +1,14 @@
 """Hires2Jobs API."""
 import os
 
+# Load backend/.env (KEY=value lines) so keys don't have to be exported by hand.
+_env = os.path.join(os.path.dirname(__file__), "..", ".env")
+if os.path.exists(_env):
+    for _line in open(_env, encoding="utf-8"):
+        _k, _, _v = _line.strip().partition("=")
+        if _k and not _k.startswith("#") and _v:
+            os.environ.setdefault(_k.strip(), _v.strip().strip('"').strip("'"))
+
 from fastapi import Body, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response

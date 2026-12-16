@@ -1,0 +1,9 @@
+{
+  "_help": "Companies whose public job boards are fetched on 'Refresh jobs'. ats is greenhouse, lever or ashby; token is the board name in the company's careers URL (boards.greenhouse.io/<token>, jobs.lever.co/<token>, jobs.ashbyhq.com/<token>). size is small, mid or large. Only India-located or remote jobs are kept. Add companies you care about; a wrong token just shows up as an error in the refresh result.",
+  "companies": [],
+  "_example": [
+    {"name": "Example Startup", "ats": "ashby", "token": "examplestartup", "size": "small"},
+    {"name": "Example Midsize", "ats": "lever", "token": "examplemid", "size": "mid"},
+    {"name": "Example Enterprise", "ats": "greenhouse", "token": "exampleenterprise", "size": "large"}
+  ]
+}
